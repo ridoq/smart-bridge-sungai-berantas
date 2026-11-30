@@ -30,6 +30,7 @@ import type {
   SimulationPresetId,
 } from '../domain/types';
 import {
+  apiUrl,
   fetchEsp32Guide,
   fetchOperatorLogs,
   startSimulationApi,
@@ -1019,7 +1020,7 @@ export function OperatorWorkspace({
               Setiap node (<code className="font-mono">ESP32-01</code>, <code className="font-mono">ESP32-02</code>, <code className="font-mono">ESP32-03</code>) mengirim data ke endpoint berikut dengan header autentikasi <code className="font-mono">x-api-key</code>. Permintaan tanpa API key valid akan ditolak (<code className="font-mono">401</code>).
             </p>
             <div className="text-xs font-mono bg-slate-900 text-slate-100 rounded-lg p-3.5 overflow-x-auto space-y-2">
-              <div className="text-sky-300">POST {espGuide?.endpoint || '/api/sensor/ingest'}</div>
+              <div className="text-sky-300">POST {apiUrl(espGuide?.endpoint || '/api/sensor/ingest')}</div>
               <div>Header: x-api-key: {espGuide?.activeApiKey || '(Memuat...)'}</div>
               <pre className="text-[11px] text-slate-300 leading-relaxed">{`{
   "device_id": "ESP32-02",

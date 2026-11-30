@@ -14,8 +14,12 @@ import {
 import { OperatorAuthManager } from './src/domain/authManager';
 import type { DeviceId, SimulationPresetId } from './src/domain/types';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 
 // Server-side API key for ESP32 sensor ingestion (never exposed to public clients)
 const ENV_SENSOR_API_KEY = process.env.SENSOR_API_KEY?.trim() || '';
@@ -79,6 +83,26 @@ async function startServer(): Promise<void> {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
 
+  // CORS support for decoupled frontend hosting (e.g., Netlify frontend -> Render backend)
+  app.use((req, res, next) => {
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+    if (ALLOWED_ORIGINS.length > 0) {
+      if (reqOrigin && ALLOWED_ORIGINS.includes(reqOrigin)) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,x-api-key');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/bridge' });
 
@@ -141,8 +165,12 @@ async function startServer(): Promise<void> {
 
   // --- Public Read-Only Endpoints ---
 
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, status: 'up', timestamp: new Date().toISOString() });
+  });
+
   app.get('/api/bridge/state', (_req, res) => {
-    res.json({ ok: true, data: engine.getSnapshot() });
+    res.json({ ok: true, mode: 'full-server', data: engine.getSnapshot() });
   });
 
   app.get('/api/prd/download', (req, res) => {
@@ -346,10 +374,22 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+    const indexHtml = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexHtml)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(indexHtml);
+      });
+    } else {
+      app.get('/', (_req, res) => {
+        res.json({
+          ok: true,
+          service: 'Smart Bridge Monitoring API — Jembatan Sungai Brantas',
+          health: '/api/health',
+          state: '/api/bridge/state',
+        });
+      });
+    }
   }
 
   server.listen(PORT, '0.0.0.0', () => {

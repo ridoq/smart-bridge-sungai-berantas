@@ -11,6 +11,7 @@ import {
 import { DEVICE_IDS } from './domain/bridgeEngine';
 import {
   activateEmergencyApi,
+  apiUrl,
   logoutOperator,
   revokeEmergencyApi,
   setOperatorToken,
@@ -37,7 +38,7 @@ const EmergencyModal = lazy(() =>
 );
 
 export default function App() {
-  const { snapshot, connected, error, setSnapshot } = useBridgeRealtime();
+  const { snapshot, connected, backendMode, error, setSnapshot } = useBridgeRealtime();
 
   const [viewMode, setViewMode] = useState<'public' | 'operator'>('public');
   const [operatorTab, setOperatorTab] = useState<OperatorTab>('monitor');
@@ -230,6 +231,17 @@ export default function App() {
           </div>
         )}
 
+        {backendMode === 'static' && (
+          <div
+            role="status"
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600"
+          >
+            <strong className="font-semibold text-slate-900">Mode Pratinjau Statis:</strong>{' '}
+            Menampilkan data simulasi lokal. Deploy bersama folder{' '}
+            <code className="font-mono text-slate-800">netlify/functions</code> agar login operator dan endpoint sensor ESP32 aktif secara serverless.
+          </div>
+        )}
+
         {error && !snapshot && (
           <div role="alert" className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-5 text-sm">
             {error}
@@ -310,7 +322,13 @@ export default function App() {
                   </div>
                   <div className="text-xs text-slate-500 font-mono tabular-nums">
                     Pembaruan terakhir: {formatIndonesianTime(snapshot.lastUpdatedIso)}{' '}
-                    {connected ? '· Realtime' : '· Menghubungkan ulang...'}
+                    {backendMode === 'serverless'
+                      ? '· Serverless Realtime'
+                      : connected
+                        ? '· Realtime'
+                        : backendMode === 'static'
+                          ? '· Pratinjau Lokal'
+                          : '· Menghubungkan ulang...'}
                   </div>
                 </div>
 
@@ -464,14 +482,14 @@ export default function App() {
           </div>
           <div className="flex items-center gap-4">
             <a
-              href="/api/prd/download?format=md"
+              href={apiUrl('/api/prd/download?format=md')}
               className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-900 font-medium"
             >
               <Download className="w-3.5 h-3.5" />
               Unduh PRD (.md)
             </a>
             <a
-              href="/api/prd/download?format=txt"
+              href={apiUrl('/api/prd/download?format=txt')}
               className="inline-flex items-center gap-1.5 text-slate-700 hover:text-slate-900 font-medium"
             >
               <Download className="w-3.5 h-3.5" />
