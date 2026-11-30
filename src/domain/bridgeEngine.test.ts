@@ -214,6 +214,13 @@ test('OperatorAuthManager enforces 5 failed PIN attempts -> 5-minute lockout and
     );
     assert.equal(expired.authenticated, false);
   }
+
+  // Fallback dummy PIN '123456' works immediately when OPERATOR_PIN env is unset
+  const demoAuth = new OperatorAuthManager(undefined, '123456');
+  assert.equal(demoAuth.isPinConfigured(), true);
+  assert.equal(demoAuth.isEnvManaged(), false);
+  assert.equal(demoAuth.login('000000', 'OP', t0).ok, false);
+  assert.equal(demoAuth.login('123456', 'OP', t0 + 1000).ok, true);
 });
 
 test('validateSensorPayload rejects invalid device_id and out-of-range measurements', () => {

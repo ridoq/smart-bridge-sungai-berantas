@@ -34,41 +34,40 @@ const CAMERA_PRESETS: Record<
 const SPAN_LEN = 40;
 const DECK_WIDTH = 9.2;
 const DECK_BASE_Y = 5.4;
-const DECK_SEGMENTS = 28;
+const DECK_SEGMENTS = 16; // Smooth elastic curve across 40 m with instanced batching (~95% fewer draw calls)
 
 // Reusable math scratches at module scope (zero GC inside render loop)
 const _targetColor = new THREE.Color();
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
 const _rayMouse = new THREE.Vector2();
+const _instDummy = new THREE.Object3D();
 
 function createAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = 256;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
 
-  // Base dark asphalt
   ctx.fillStyle = '#334155';
-  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillRect(0, 0, 256, 128);
 
-  // Subtle aggregate grain
-  for (let i = 0; i < 1600; i += 1) {
-    const x = (i * 73) % 512;
-    const y = (i * 137) % 256;
+  for (let i = 0; i < 600; i += 1) {
+    const x = (i * 47) % 256;
+    const y = (i * 89) % 128;
     ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.12)';
     ctx.fillRect(x, y, 2, 2);
   }
 
   // White edge lines
   ctx.fillStyle = '#E2E8F0';
-  ctx.fillRect(0, 18, 512, 6);
-  ctx.fillRect(0, 232, 512, 6);
+  ctx.fillRect(0, 9, 256, 3);
+  ctx.fillRect(0, 116, 256, 3);
 
   // Dashed yellow centerline (Indonesian 2-lane arterial marking)
   ctx.fillStyle = '#FACC15';
-  for (let x = 16; x < 512; x += 64) {
-    ctx.fillRect(x, 124, 34, 8);
+  for (let x = 8; x < 256; x += 32) {
+    ctx.fillRect(x, 62, 17, 4);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -76,33 +75,32 @@ function createAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.repeat.set(4, 1);
-  tex.anisotropy = maxAnisotropy;
+  tex.anisotropy = Math.min(4, maxAnisotropy);
   return tex;
 }
 
 function createConcreteBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 128;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 128, 128);
 
-  for (let i = 0; i < 1800; i += 1) {
-    const x = (i * 53) % 256;
-    const y = (i * 97) % 256;
+  for (let i = 0; i < 650; i += 1) {
+    const x = (i * 37) % 128;
+    const y = (i * 61) % 128;
     const shade = 110 + ((i * 29) % 45);
     ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
-    ctx.fillRect(x, y, 3, 2);
+    ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle formwork seam lines
   ctx.strokeStyle = 'rgba(70,70,70,0.4)';
   ctx.lineWidth = 1;
-  for (let y = 32; y < 256; y += 64) {
+  for (let y = 16; y < 128; y += 32) {
     ctx.beginPath();
     ctx.moveTo(0, y);
-    ctx.lineTo(256, y);
+    ctx.lineTo(128, y);
     ctx.stroke();
   }
 
@@ -110,23 +108,23 @@ function createConcreteBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3, 2);
-  tex.anisotropy = maxAnisotropy;
+  tex.anisotropy = Math.min(4, maxAnisotropy);
   return tex;
 }
 
 function createWaterBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 128;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 128, 128);
 
-  for (let y = 0; y < 256; y += 6) {
-    for (let x = 0; x < 256; x += 16) {
-      const val = Math.round(128 + 38 * Math.sin(x * 0.12 + y * 0.25));
+  for (let y = 0; y < 128; y += 4) {
+    for (let x = 0; x < 128; x += 10) {
+      const val = Math.round(128 + 38 * Math.sin(x * 0.22 + y * 0.45));
       ctx.fillStyle = `rgb(${val},${val},${val})`;
-      ctx.fillRect(x, y, 14, 3);
+      ctx.fillRect(x, y, 8, 2);
     }
   }
 
@@ -134,7 +132,7 @@ function createWaterBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(10, 8);
-  tex.anisotropy = maxAnisotropy;
+  tex.anisotropy = Math.min(4, maxAnisotropy);
   return tex;
 }
 
@@ -147,18 +145,16 @@ function computeBeamDeflectionY(
   isOffline: boolean
 ): number {
   if (isOffline) return 0;
-  // Base profile sin(pi*u), locally weighted by 1/4, 1/2, 3/4 sensor measurements
   const w1 = Math.exp(-Math.pow((u - 0.25) / 0.22, 2));
   const w2 = Math.exp(-Math.pow((u - 0.5) / 0.24, 2));
   const w3 = Math.exp(-Math.pow((u - 0.75) / 0.22, 2));
   const weightedMm = (d1Mm * w1 + d2Mm * w2 + d3Mm * w3) / Math.max(0.001, w1 + w2 + w3);
   const boundaryEnvelope = Math.sin(Math.PI * Math.max(0, Math.min(1, u)));
-  // Magnify visually: 60 mm real deflection -> ~1.65 scene units sag so clearly visible
   const magnifiedMeters = (weightedMm / 1000) * 28 * boundaryEnvelope;
   return -Math.min(2.2, Math.max(0, magnifiedMeters));
 }
 
-export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3DViewerProps) {
+function Bridge3DViewerInner({ snapshot, heightClass = 'h-[430px]' }: Bridge3DViewerProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const snapshotRef = useRef<BridgeSnapshot>(snapshot);
   const cameraPresetRef = useRef<CameraPreset | null>(null);
@@ -180,7 +176,6 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     const container = mountRef.current;
     if (!container) return;
 
-    // Detect software WebGL (SwiftShader/llvmpipe) to adapt rendering cost without changing scene content
     const isSoftwareGl = (() => {
       try {
         const probe = document.createElement('canvas').getContext('webgl2');
@@ -199,7 +194,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
+        powerPreference: 'default',
       });
     } catch {
       setWebglFallback(true);
@@ -210,7 +205,8 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     const height = Math.max(280, container.clientHeight);
 
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    // Cap pixelRatio at 1.5 for crisp visuals at ~44% less GPU fill-rate than 2x
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -234,10 +230,11 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     scene.background = skyColor;
     scene.fog = new THREE.FogExp2(0xe6eff7, 0.0085);
 
-    // Mandatory studio environment reflection (RoomEnvironment) on all devices
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTexture = pmremGenerator.fromScene(roomEnv, 0.04).texture;
     scene.environment = envTexture;
+    roomEnv.dispose();
     pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.2, 260);
@@ -246,13 +243,13 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(...CAMERA_PRESETS.perspective.target);
     controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.06;
+    controls.dampingFactor = 0.08;
     controls.minDistance = 12;
     controls.maxDistance = 78;
     controls.maxPolarAngle = Math.PI / 2 - 0.06;
     controls.update();
 
-    // Warm/cool 3-point outdoor lighting rig
+    // 3-point outdoor daylight rig
     const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x64748b, 0.9);
     scene.add(hemiLight);
 
@@ -260,15 +257,15 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     sunLight.position.set(28, 36, 22);
     if (!isSoftwareGl) {
       sunLight.castShadow = true;
-      sunLight.shadow.mapSize.set(1024, 1024);
-      sunLight.shadow.camera.left = -36;
-      sunLight.shadow.camera.right = 36;
-      sunLight.shadow.camera.top = 24;
-      sunLight.shadow.camera.bottom = -24;
-      sunLight.shadow.camera.near = 5;
-      sunLight.shadow.camera.far = 110;
-      sunLight.shadow.bias = -0.0005;
-      sunLight.shadow.normalBias = 0.02;
+      sunLight.shadow.mapSize.set(512, 512);
+      sunLight.shadow.camera.left = -32;
+      sunLight.shadow.camera.right = 32;
+      sunLight.shadow.camera.top = 20;
+      sunLight.shadow.camera.bottom = -20;
+      sunLight.shadow.camera.near = 6;
+      sunLight.shadow.camera.far = 96;
+      sunLight.shadow.bias = -0.0006;
+      sunLight.shadow.normalBias = 0.025;
     }
     scene.add(sunLight);
 
@@ -281,7 +278,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     const concreteBump = createConcreteBumpTexture(maxAnisotropy);
     const waterBump = createWaterBumpTexture(maxAnisotropy);
 
-    // --- Shared Materials (Varied roughness & metalness across adjacent parts) ---
+    // --- Shared Materials ---
     const concreteMat = new THREE.MeshStandardMaterial({
       color: 0xcbd5e1,
       roughness: 0.82,
@@ -342,107 +339,105 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
       metalness: 0.02,
     });
 
-    // --- 1. Sungai Brantas River & Natural Embankments (No Floating Void) ---
+    // --- 1. Sungai Brantas River & Natural Embankments ---
     const riverPlane = new THREE.Mesh(new THREE.PlaneGeometry(240, 220), waterMat);
     riverPlane.rotation.x = -Math.PI / 2;
     riverPlane.position.y = 0;
     riverPlane.receiveShadow = true;
     scene.add(riverPlane);
 
-    // West & East Riverbanks grounded flush into river
+    const upperBankGeo = new THREE.BoxGeometry(65, 5.1, 180);
+    const slopeGeo = new THREE.BoxGeometry(6.8, 5.2, 180);
+    const approachRoadGeo = new THREE.BoxGeometry(60, 0.22, DECK_WIDTH - 1.2);
+    const abutmentStemGeo = new THREE.BoxGeometry(3.2, 5.6, DECK_WIDTH + 1.2);
+    const abutmentSeatGeo = new THREE.BoxGeometry(2.0, 0.7, DECK_WIDTH + 0.8);
+    const wingWallGeo = new THREE.BoxGeometry(4.4, 4.4, 0.65);
+
     for (const side of [-1, 1]) {
       const bankGroup = new THREE.Group();
-      const upperBank = new THREE.Mesh(new THREE.BoxGeometry(65, 5.1, 180), bankMat);
+      const upperBank = new THREE.Mesh(upperBankGeo, bankMat);
       upperBank.position.set(side * (SPAN_LEN / 2 + 34), 2.35, 0);
       upperBank.receiveShadow = true;
       bankGroup.add(upperBank);
 
-      // Sloped riprap/soil embankment down to river waterline
-      const slope = new THREE.Mesh(new THREE.BoxGeometry(6.8, 5.2, 180), soilMat);
+      const slope = new THREE.Mesh(slopeGeo, soilMat);
       slope.position.set(side * (SPAN_LEN / 2 + 2.8), 1.85, 0);
       slope.rotation.z = side * 0.44;
       slope.receiveShadow = true;
       bankGroup.add(slope);
 
-      // Approach road continuing seamlessly into horizon
-      const approachRoad = new THREE.Mesh(new THREE.BoxGeometry(60, 0.22, DECK_WIDTH - 1.2), roadMat);
+      const approachRoad = new THREE.Mesh(approachRoadGeo, roadMat);
       approachRoad.position.set(side * (SPAN_LEN / 2 + 32), DECK_BASE_Y + 0.03, 0);
       approachRoad.receiveShadow = true;
       bankGroup.add(approachRoad);
 
-      scene.add(bankGroup);
-    }
-
-    // --- 2. Abutments (West & East) with Wing Walls ---
-    for (const side of [-1, 1]) {
-      const abutment = new THREE.Group();
-      const stem = new THREE.Mesh(new THREE.BoxGeometry(3.2, 5.6, DECK_WIDTH + 1.2), darkConcreteMat);
+      // Abutment with wing walls
+      const stem = new THREE.Mesh(abutmentStemGeo, darkConcreteMat);
       stem.position.set(side * (SPAN_LEN / 2 + 1.2), 2.5, 0);
       stem.castShadow = true;
       stem.receiveShadow = true;
-      abutment.add(stem);
+      bankGroup.add(stem);
 
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.7, DECK_WIDTH + 0.8), concreteMat);
+      const seat = new THREE.Mesh(abutmentSeatGeo, concreteMat);
       seat.position.set(side * (SPAN_LEN / 2 + 0.3), DECK_BASE_Y - 1.55, 0);
-      seat.castShadow = true;
-      abutment.add(seat);
+      bankGroup.add(seat);
 
-      // Wing walls
       for (const zSide of [-1, 1]) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.4, 0.65), darkConcreteMat);
+        const wing = new THREE.Mesh(wingWallGeo, darkConcreteMat);
         wing.position.set(side * (SPAN_LEN / 2 + 3.2), 2.8, zSide * (DECK_WIDTH / 2 + 0.7));
-        wing.castShadow = true;
-        abutment.add(wing);
+        bankGroup.add(wing);
       }
-      scene.add(abutment);
+
+      scene.add(bankGroup);
     }
 
-    // --- 3. Reinforced Concrete River Piers (Pilar) + Bearing Pads ---
+    // --- 2. Reinforced Concrete River Piers (Pilar) + Instanced Bearing Pads ---
     const pierPositionsX = [-12.5, 12.5];
+    const footingGeo = new THREE.BoxGeometry(2.6, 1.3, DECK_WIDTH + 0.8);
+    const pierColGeo = new THREE.CylinderGeometry(0.72, 0.82, 3.2, 14);
+    const pierCapGeo = new THREE.BoxGeometry(1.75, 0.85, DECK_WIDTH + 0.5);
+    const bearingPadGeo = new THREE.BoxGeometry(0.6, 0.22, 0.55);
+
+    const bearingPadsInst = new THREE.InstancedMesh(bearingPadGeo, bearingPadMat, 10);
+    let padIdx = 0;
+
     for (const px of pierPositionsX) {
       const pierGroup = new THREE.Group();
-      // Pile cap footing at waterline
-      const footing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.3, DECK_WIDTH + 0.8), darkConcreteMat);
+      const footing = new THREE.Mesh(footingGeo, darkConcreteMat);
       footing.position.set(px, 0.35, 0);
       footing.castShadow = true;
       footing.receiveShadow = true;
       pierGroup.add(footing);
 
-      // Twin cylindrical pier columns
       for (const zPos of [-2.8, 2.8]) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 3.2, 16), concreteMat);
+        const col = new THREE.Mesh(pierColGeo, concreteMat);
         col.position.set(px, 2.3, zPos);
         col.castShadow = true;
         col.receiveShadow = true;
         pierGroup.add(col);
       }
 
-      // Pier head cap beam
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.85, DECK_WIDTH + 0.5), concreteMat);
+      const cap = new THREE.Mesh(pierCapGeo, concreteMat);
       cap.position.set(px, 4.0, 0);
       cap.castShadow = true;
       pierGroup.add(cap);
 
-      // 5 Elastomeric bearing pads under the 5 PCI girders
       for (let g = -2; g <= 2; g += 1) {
-        const pad = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.55), bearingPadMat);
-        pad.position.set(px, 4.52, g * 1.85);
-        pierGroup.add(pad);
+        _instDummy.position.set(px, 4.52, g * 1.85);
+        _instDummy.rotation.set(0, 0, 0);
+        _instDummy.scale.set(1, 1, 1);
+        _instDummy.updateMatrix();
+        bearingPadsInst.setMatrixAt(padIdx++, _instDummy.matrix);
       }
 
       scene.add(pierGroup);
     }
+    bearingPadsInst.instanceMatrix.needsUpdate = true;
+    scene.add(bearingPadsInst);
 
-    // --- 4. Flexible Segmented PCI Girder Superstructure & Bridge Deck ---
-    // Each longitudinal slice moves vertically according to live magnified deflection curve
-    interface DeckSlice {
-      group: THREE.Group;
-      u: number;
-    }
-    const deckSlices: DeckSlice[] = [];
+    // --- 3. Instanced Flexible PCI Girder Superstructure & Bridge Deck (8 draw calls total!) ---
     const sliceLen = SPAN_LEN / DECK_SEGMENTS;
 
-    // Extruded I-beam cross-section for authentic PCI Girder geometry
     const iShape = new THREE.Shape();
     iShape.moveTo(-0.28, -0.58);
     iShape.lineTo(0.28, -0.58);
@@ -459,88 +454,120 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     iShape.closePath();
 
     const girderSliceGeo = new THREE.ExtrudeGeometry(iShape, {
-      depth: sliceLen + 0.04,
+      depth: sliceLen + 0.05,
       bevelEnabled: false,
       steps: 1,
     });
     girderSliceGeo.rotateY(Math.PI / 2);
-    girderSliceGeo.translate(-(sliceLen + 0.04) / 2, 0, 0);
+    girderSliceGeo.translate(-(sliceLen + 0.05) / 2, 0, 0);
 
-    const slabGeo = new THREE.BoxGeometry(sliceLen + 0.03, 0.36, DECK_WIDTH);
-    const roadSliceGeo = new THREE.BoxGeometry(sliceLen + 0.03, 0.06, DECK_WIDTH - 1.5);
-    const statusStripGeo = new THREE.BoxGeometry(sliceLen + 0.03, 0.22, 0.28);
-    const curbGeo = new THREE.BoxGeometry(sliceLen + 0.03, 0.32, 0.72);
-    const railTopGeo = new THREE.BoxGeometry(sliceLen + 0.04, 0.09, 0.09);
+    const slabGeo = new THREE.BoxGeometry(sliceLen + 0.04, 0.36, DECK_WIDTH);
+    const roadSliceGeo = new THREE.BoxGeometry(sliceLen + 0.04, 0.06, DECK_WIDTH - 1.5);
+    const statusStripGeo = new THREE.BoxGeometry(sliceLen + 0.04, 0.22, 0.28);
+    const curbGeo = new THREE.BoxGeometry(sliceLen + 0.04, 0.32, 0.72);
+    const railTopGeo = new THREE.BoxGeometry(sliceLen + 0.05, 0.09, 0.09);
     const railPostGeo = new THREE.BoxGeometry(0.1, 0.92, 0.1);
     const diaphragmGeo = new THREE.BoxGeometry(0.26, 0.9, DECK_WIDTH - 1.4);
 
-    for (let i = 0; i < DECK_SEGMENTS; i += 1) {
+    const slabInst = new THREE.InstancedMesh(slabGeo, concreteMat, DECK_SEGMENTS);
+    slabInst.castShadow = true;
+    slabInst.receiveShadow = true;
+
+    const roadInst = new THREE.InstancedMesh(roadSliceGeo, roadMat, DECK_SEGMENTS);
+    roadInst.receiveShadow = true;
+
+    const curbInst = new THREE.InstancedMesh(curbGeo, concreteMat, DECK_SEGMENTS * 2);
+    const statusStripInst = new THREE.InstancedMesh(statusStripGeo, statusDeckMat, DECK_SEGMENTS * 2);
+    const railInst = new THREE.InstancedMesh(railTopGeo, railingMat, DECK_SEGMENTS * 4);
+    const postInst = new THREE.InstancedMesh(railPostGeo, railingMat, DECK_SEGMENTS * 2);
+
+    const girderInst = new THREE.InstancedMesh(girderSliceGeo, girderMat, DECK_SEGMENTS * 5);
+    girderInst.castShadow = true;
+
+    const diaphragmSlices = [0, 4, 8, 12, DECK_SEGMENTS - 1];
+    const diaphragmInst = new THREE.InstancedMesh(diaphragmGeo, darkConcreteMat, diaphragmSlices.length);
+
+    scene.add(slabInst, roadInst, curbInst, statusStripInst, railInst, postInst, girderInst, diaphragmInst);
+
+    const sliceMeta = Array.from({ length: DECK_SEGMENTS }, (_, i) => {
       const u = (i + 0.5) / DECK_SEGMENTS;
-      const x = -SPAN_LEN / 2 + u * SPAN_LEN;
-      const sliceGroup = new THREE.Group();
-      sliceGroup.position.set(x, DECK_BASE_Y, 0);
+      return { i, u, x: -SPAN_LEN / 2 + u * SPAN_LEN };
+    });
 
-      // Concrete deck slab
-      const slab = new THREE.Mesh(slabGeo, concreteMat);
-      slab.position.y = -0.18;
-      slab.castShadow = true;
-      slab.receiveShadow = true;
-      sliceGroup.add(slab);
+    function updateDeckInstances(d1: number, d2: number, d3: number, isOffline: boolean): void {
+      let curbIdx = 0;
+      let stripIdx = 0;
+      let railIdx = 0;
+      let postIdx = 0;
+      let girderIdx = 0;
+      let diaphIdx = 0;
 
-      // Asphalt wearing course (offset >= 0.02 to prevent Z-fighting)
-      const road = new THREE.Mesh(roadSliceGeo, roadMat);
-      road.position.y = 0.03;
-      road.receiveShadow = true;
-      sliceGroup.add(road);
+      _instDummy.rotation.set(0, 0, 0);
+      _instDummy.scale.set(1, 1, 1);
 
-      // Sidewalks / curbs + dynamic status edge strip on both sides
-      for (const zSide of [-1, 1]) {
-        const curb = new THREE.Mesh(curbGeo, concreteMat);
-        curb.position.set(0, 0.14, zSide * (DECK_WIDTH / 2 - 0.36));
-        curb.castShadow = true;
-        sliceGroup.add(curb);
+      for (const sm of sliceMeta) {
+        const yBase = DECK_BASE_Y + computeBeamDeflectionY(sm.u, d1, d2, d3, isOffline);
 
-        // Status color beam strip along deck facade (Green/Amber/Red/Gray)
-        const statusStrip = new THREE.Mesh(statusStripGeo, statusDeckMat);
-        statusStrip.position.set(0, -0.18, zSide * (DECK_WIDTH / 2 + 0.08));
-        sliceGroup.add(statusStrip);
+        // Slab
+        _instDummy.position.set(sm.x, yBase - 0.18, 0);
+        _instDummy.updateMatrix();
+        slabInst.setMatrixAt(sm.i, _instDummy.matrix);
 
-        // Steel guardrail top & mid bars
-        const topRail = new THREE.Mesh(railTopGeo, railingMat);
-        topRail.position.set(0, 1.05, zSide * (DECK_WIDTH / 2 - 0.12));
-        sliceGroup.add(topRail);
+        // Asphalt wearing course
+        _instDummy.position.set(sm.x, yBase + 0.03, 0);
+        _instDummy.updateMatrix();
+        roadInst.setMatrixAt(sm.i, _instDummy.matrix);
 
-        const midRail = new THREE.Mesh(railTopGeo, railingMat);
-        midRail.position.set(0, 0.68, zSide * (DECK_WIDTH / 2 - 0.12));
-        sliceGroup.add(midRail);
+        // Curbs, dynamic status color edge strips, guardrails & posts on both sides
+        for (const zSide of [-1, 1]) {
+          _instDummy.position.set(sm.x, yBase + 0.14, zSide * (DECK_WIDTH / 2 - 0.36));
+          _instDummy.updateMatrix();
+          curbInst.setMatrixAt(curbIdx++, _instDummy.matrix);
 
-        if (i % 2 === 0) {
-          const post = new THREE.Mesh(railPostGeo, railingMat);
-          post.position.set(0, 0.62, zSide * (DECK_WIDTH / 2 - 0.12));
-          sliceGroup.add(post);
+          _instDummy.position.set(sm.x, yBase - 0.18, zSide * (DECK_WIDTH / 2 + 0.08));
+          _instDummy.updateMatrix();
+          statusStripInst.setMatrixAt(stripIdx++, _instDummy.matrix);
+
+          const railZ = zSide * (DECK_WIDTH / 2 - 0.12);
+          _instDummy.position.set(sm.x, yBase + 1.05, railZ);
+          _instDummy.updateMatrix();
+          railInst.setMatrixAt(railIdx++, _instDummy.matrix);
+
+          _instDummy.position.set(sm.x, yBase + 0.68, railZ);
+          _instDummy.updateMatrix();
+          railInst.setMatrixAt(railIdx++, _instDummy.matrix);
+
+          _instDummy.position.set(sm.x, yBase + 0.62, railZ);
+          _instDummy.updateMatrix();
+          postInst.setMatrixAt(postIdx++, _instDummy.matrix);
+        }
+
+        // 5 PCI I-Girders underneath slab
+        for (let g = -2; g <= 2; g += 1) {
+          _instDummy.position.set(sm.x, yBase - 0.92, g * 1.85);
+          _instDummy.updateMatrix();
+          girderInst.setMatrixAt(girderIdx++, _instDummy.matrix);
+        }
+
+        // Transverse diaphragms
+        if (diaphragmSlices.includes(sm.i)) {
+          _instDummy.position.set(sm.x, yBase - 0.9, 0);
+          _instDummy.updateMatrix();
+          diaphragmInst.setMatrixAt(diaphIdx++, _instDummy.matrix);
         }
       }
 
-      // 5 PCI I-Girder beams underneath slab
-      for (let g = -2; g <= 2; g += 1) {
-        const girder = new THREE.Mesh(girderSliceGeo, girderMat);
-        girder.position.set(0, -0.92, g * 1.85);
-        girder.castShadow = true;
-        sliceGroup.add(girder);
-      }
-
-      // Transverse diaphragm at quarter points
-      if (i === 0 || i === 7 || i === 14 || i === 21 || i === DECK_SEGMENTS - 1) {
-        const diaphragm = new THREE.Mesh(diaphragmGeo, darkConcreteMat);
-        diaphragm.position.set(0, -0.9, 0);
-        sliceGroup.add(diaphragm);
-      }
-
-      scene.add(sliceGroup);
-      deckSlices.push({ group: sliceGroup, u });
+      slabInst.instanceMatrix.needsUpdate = true;
+      roadInst.instanceMatrix.needsUpdate = true;
+      curbInst.instanceMatrix.needsUpdate = true;
+      statusStripInst.instanceMatrix.needsUpdate = true;
+      railInst.instanceMatrix.needsUpdate = true;
+      postInst.instanceMatrix.needsUpdate = true;
+      girderInst.instanceMatrix.needsUpdate = true;
+      diaphragmInst.instanceMatrix.needsUpdate = true;
     }
 
-    // --- 5. Three Clickable ESP32 Sensor Node Assemblies (1/4, 1/2, 3/4 Span) ---
+    // --- 4. Three Clickable ESP32 Sensor Node Assemblies (1/4, 1/2, 3/4 Span) ---
     interface SensorVisual {
       deviceId: DeviceId;
       u: number;
@@ -563,24 +590,26 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
       roughness: 0.35,
       metalness: 0.6,
     });
+    const mastGeo = new THREE.CylinderGeometry(0.08, 0.1, 1.55, 10);
+    const boxGeo = new THREE.BoxGeometry(0.68, 0.44, 0.46);
+    const beaconGeo = new THREE.SphereGeometry(0.32, 14, 12);
+    const ringGeo = new THREE.TorusGeometry(0.55, 0.06, 8, 20);
+    const proxyGeo = new THREE.SphereGeometry(1.45, 8, 8);
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
 
     for (const cfg of sensorConfigs) {
       const x = -SPAN_LEN / 2 + cfg.u * SPAN_LEN;
       const sensorGroup = new THREE.Group();
       sensorGroup.position.set(x, DECK_BASE_Y + 0.3, DECK_WIDTH / 2 + 0.15);
 
-      // Mast bracket
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.55, 12), railingMat);
+      const mast = new THREE.Mesh(mastGeo, railingMat);
       mast.position.y = 0.75;
       sensorGroup.add(mast);
 
-      // ESP32 enclosure box
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.44, 0.46), housingMat);
+      const box = new THREE.Mesh(boxGeo, housingMat);
       box.position.y = 1.5;
-      box.castShadow = true;
       sensorGroup.add(box);
 
-      // Status beacon dome
       const beaconMat = new THREE.MeshStandardMaterial({
         color: 0x16a34a,
         emissive: 0x16a34a,
@@ -588,26 +617,21 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
         roughness: 0.2,
         metalness: 0.1,
       });
-      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), beaconMat);
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
       beacon.position.y = 2.02;
       sensorGroup.add(beacon);
 
-      // Selection halo ring
       const ringMat = new THREE.MeshStandardMaterial({
         color: 0x0ea5e9,
         roughness: 0.3,
         metalness: 0.4,
       });
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.06, 10, 24), ringMat);
+      const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 2.02;
       sensorGroup.add(ring);
 
-      // Invisible enlarged raycast proxy sphere on Layer 1 for crisp click targeting
-      const proxy = new THREE.Mesh(
-        new THREE.SphereGeometry(1.45, 10, 10),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
+      const proxy = new THREE.Mesh(proxyGeo, proxyMat);
       proxy.position.y = 1.75;
       proxy.layers.set(1);
       proxy.userData.deviceId = cfg.id;
@@ -636,7 +660,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     };
     const onPointerUp = (e: PointerEvent) => {
       const dist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
-      if (dist > 6) return; // Ignore orbit drag
+      if (dist > 6) return;
       const rect = renderer.domElement.getBoundingClientRect();
       _rayMouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       _rayMouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -655,7 +679,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     let lastHoverCheck = 0;
     const onPointerMove = (e: PointerEvent) => {
       const now = performance.now();
-      if (now - lastHoverCheck < 60) return;
+      if (now - lastHoverCheck < 80) return;
       lastHoverCheck = now;
       const rect = renderer.domElement.getBoundingClientRect();
       _rayMouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -669,31 +693,66 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
 
-    // Cancel camera glide when user manually drags/zooms
+    let isUserInteracting = false;
     const onControlsStart = () => {
+      isUserInteracting = true;
       cameraPresetRef.current = null;
       focusNodeRef.current = null;
+    };
+    const onControlsEnd = () => {
+      isUserInteracting = false;
     };
     const onControlsChange = () => {
       requestRender();
     };
     controls.addEventListener('start', onControlsStart);
+    controls.addEventListener('end', onControlsEnd);
     controls.addEventListener('change', onControlsChange);
 
-    // Pre-warm shaders on GPU devices only
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
+    // --- Visibility & Viewport Pause (0% GPU/CPU when scrolled away or tab hidden) ---
+    let isInViewport = true;
+    const intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = entries[0]?.isIntersecting ?? true;
+        isInViewport = visible;
+        if (visible && !document.hidden) {
+          requestRender();
+        }
+      },
+      { threshold: 0.05 }
+    );
+    intersectionObserver.observe(container);
 
-    // --- Smoothed Deflection & Software-WebGL Paced Render Scheduler ---
+    const onVisibilityChange = () => {
+      if (!document.hidden && isInViewport) {
+        requestRender();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    // --- Smoothed Deflection & Smart Paced Render Scheduler ---
     let currentD1 = snapshotRef.current.nodes['ESP32-01'].deflectionMm;
     let currentD2 = snapshotRef.current.nodes['ESP32-02'].deflectionMm;
     let currentD3 = snapshotRef.current.nodes['ESP32-03'].deflectionMm;
+    let lastDeckD1 = -999;
+    let lastDeckD2 = -999;
+    let lastDeckD3 = -999;
+    let lastOfflineFlag = false;
+
     let lastTime = performance.now();
     let frameId = 0;
+    let paceTimer = 0;
     let disposed = false;
     let renderBusy = false;
     let renderDirty = false;
+
+    // Initial deck matrix fill
+    updateDeckInstances(
+      currentD1,
+      currentD2,
+      currentD3,
+      snapshotRef.current.status === 'SENSOR OFFLINE'
+    );
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -703,45 +762,59 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
         if (disposed) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          paceTimer = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          paceTimer = window.setTimeout(cb, 90);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      paceTimer = window.setTimeout(poll, 5);
     }
 
-    function updateScene(dt: number): boolean {
+    function updateScene(dt: number): { needsFollowUp: boolean; activeInteraction: boolean } {
       const snap = snapshotRef.current;
       const isTotalOffline = snap.status === 'SENSOR OFFLINE';
 
-      // Smoothly damp deflection values
-      const targetD1 = snap.nodes['ESP32-01'].online || snap.simulation.active ? snap.nodes['ESP32-01'].deflectionMm : 0;
-      const targetD2 = snap.nodes['ESP32-02'].online || snap.simulation.active ? snap.nodes['ESP32-02'].deflectionMm : 0;
-      const targetD3 = snap.nodes['ESP32-03'].online || snap.simulation.active ? snap.nodes['ESP32-03'].deflectionMm : 0;
+      const targetD1 =
+        snap.nodes['ESP32-01'].online || snap.simulation.active
+          ? snap.nodes['ESP32-01'].deflectionMm
+          : 0;
+      const targetD2 =
+        snap.nodes['ESP32-02'].online || snap.simulation.active
+          ? snap.nodes['ESP32-02'].deflectionMm
+          : 0;
+      const targetD3 =
+        snap.nodes['ESP32-03'].online || snap.simulation.active
+          ? snap.nodes['ESP32-03'].deflectionMm
+          : 0;
 
-      currentD1 = THREE.MathUtils.damp(currentD1, targetD1, 6, dt);
-      currentD2 = THREE.MathUtils.damp(currentD2, targetD2, 6, dt);
-      currentD3 = THREE.MathUtils.damp(currentD3, targetD3, 6, dt);
+      currentD1 = THREE.MathUtils.damp(currentD1, targetD1, 7, dt);
+      currentD2 = THREE.MathUtils.damp(currentD2, targetD2, 7, dt);
+      currentD3 = THREE.MathUtils.damp(currentD3, targetD3, 7, dt);
 
       const stillMovingDeflection =
-        Math.abs(currentD1 - targetD1) > 0.08 ||
-        Math.abs(currentD2 - targetD2) > 0.08 ||
-        Math.abs(currentD3 - targetD3) > 0.08;
+        Math.abs(currentD1 - targetD1) > 0.15 ||
+        Math.abs(currentD2 - targetD2) > 0.15 ||
+        Math.abs(currentD3 - targetD3) > 0.15;
 
-      // Update flexible deck slices
-      for (const slice of deckSlices) {
-        const sagY = computeBeamDeflectionY(slice.u, currentD1, currentD2, currentD3, isTotalOffline);
-        slice.group.position.y = DECK_BASE_Y + sagY;
+      // Only rebuild instanced deck matrices when deflection actually moved
+      if (
+        Math.abs(currentD1 - lastDeckD1) > 0.04 ||
+        Math.abs(currentD2 - lastDeckD2) > 0.04 ||
+        Math.abs(currentD3 - lastDeckD3) > 0.04 ||
+        isTotalOffline !== lastOfflineFlag
+      ) {
+        updateDeckInstances(currentD1, currentD2, currentD3, isTotalOffline);
+        lastDeckD1 = currentD1;
+        lastDeckD2 = currentD2;
+        lastDeckD3 = currentD3;
+        lastOfflineFlag = isTotalOffline;
       }
 
-      // Smoothly transition status strip color
       const statusHex = BRIDGE_STATUS_META[snap.status].deckHex;
       _targetColor.setHex(statusHex);
-      statusDeckMat.color.lerp(_targetColor, Math.min(1, dt * 8));
+      statusDeckMat.color.lerp(_targetColor, Math.min(1, dt * 10));
 
-      // Update 3 sensor nodes position & status colors
       for (const sv of sensorVisuals) {
         const node = snap.nodes[sv.deviceId];
         const sagY = computeBeamDeflectionY(sv.u, currentD1, currentD2, currentD3, isTotalOffline);
@@ -760,17 +833,16 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
         sv.ringMat.color.setHex(focusNodeRef.current === sv.deviceId ? 0x0284c7 : 0x94a3b8);
       }
 
-      // Smooth camera preset transition
       let stillMovingCam = false;
       if (cameraPresetRef.current) {
         const p = CAMERA_PRESETS[cameraPresetRef.current];
         _camGoalPos.set(...p.pos);
         _camGoalTarget.set(...p.target);
-        camera.position.lerp(_camGoalPos, Math.min(1, dt * 7));
-        controls.target.lerp(_camGoalTarget, Math.min(1, dt * 7));
+        camera.position.lerp(_camGoalPos, Math.min(1, dt * 8));
+        controls.target.lerp(_camGoalTarget, Math.min(1, dt * 8));
         if (
-          camera.position.distanceTo(_camGoalPos) < 0.15 &&
-          controls.target.distanceTo(_camGoalTarget) < 0.1
+          camera.position.distanceTo(_camGoalPos) < 0.18 &&
+          controls.target.distanceTo(_camGoalTarget) < 0.12
         ) {
           camera.position.copy(_camGoalPos);
           controls.target.copy(_camGoalTarget);
@@ -781,11 +853,14 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
       }
 
       controls.update();
-      return stillMovingDeflection || stillMovingCam;
+      return {
+        needsFollowUp: stillMovingDeflection || stillMovingCam,
+        activeInteraction: isUserInteracting || stillMovingCam,
+      };
     }
 
     function requestRender() {
-      if (disposed) return;
+      if (disposed || !isInViewport || document.hidden) return;
       if (renderBusy) {
         renderDirty = true;
         return;
@@ -797,15 +872,22 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
         const now = performance.now();
         const dt = Math.min(0.1, Math.max(0.016, (now - lastTime) / 1000));
         lastTime = now;
-        const needsFollowUp = updateScene(dt);
+
+        const { needsFollowUp, activeInteraction } = updateScene(dt);
         renderer.render(scene, camera);
 
         const done = () => {
           renderBusy = false;
-          if (!disposed && (renderDirty || needsFollowUp)) {
-            requestRender();
+          if (!disposed && isInViewport && !document.hidden && (renderDirty || needsFollowUp)) {
+            if (activeInteraction || renderDirty) {
+              requestRender();
+            } else {
+              // Pace passive deflection damping to ~25 FPS to keep laptop/mobile cool & snappy
+              paceTimer = window.setTimeout(requestRender, 40);
+            }
           }
         };
+
         if (isSoftwareGl) afterDraw(done);
         else done();
       });
@@ -829,9 +911,12 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
       disposed = true;
       requestRenderRef.current = null;
       cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      clearTimeout(paceTimer);
+      intersectionObserver.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       controls.removeEventListener('start', onControlsStart);
+      controls.removeEventListener('end', onControlsEnd);
       controls.removeEventListener('change', onControlsChange);
       controls.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -844,13 +929,18 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
       concreteBump.dispose();
       waterBump.dispose();
       envTexture.dispose();
+
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
       scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-          else obj.material.dispose();
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+          geometries.add(obj.geometry);
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => materials.add(m));
+          else materials.add(obj.material);
         }
       });
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
       renderer.dispose();
     };
   }, []);
@@ -935,7 +1025,6 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
       <div
         className={`relative w-full ${heightClass} rounded-xl border border-slate-200 bg-sky-50 overflow-hidden select-none`}
       >
-        {/* Dedicated empty canvas mount ref — completely isolated from React HUD */}
         {!webglFallback ? (
           <div ref={mountRef} className="w-full h-full" />
         ) : (
@@ -948,7 +1037,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
           </div>
         )}
 
-        {/* Minimal Top-Left Spec Overlay (No backdrop-filter over WebGL canvas) */}
+        {/* Minimal Top-Left Spec Overlay */}
         <div className="pointer-events-none absolute top-3 left-3 z-10 max-w-[calc(100%-24px)] sm:max-w-sm bg-white/95 border border-slate-200 rounded-lg px-3 py-2 shadow-sm">
           <div className="text-xs font-semibold text-slate-900">
             Model 3D — Jembatan Sungai Brantas (PCI Girder 40 m)
@@ -964,7 +1053,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
           </div>
         </div>
 
-        {/* Selected Sensor Inspection Popover (Desktop Top-Right only — never overlaps mobile HUD) */}
+        {/* Selected Sensor Inspection Popover (Desktop Top-Right only) */}
         {inspectedNode && (
           <div
             data-testid="sensor-3d-popover"
@@ -974,7 +1063,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
           </div>
         )}
 
-        {/* Collapsible Unified Bottom Control Dock (Compact single-row on desktop) */}
+        {/* Collapsible Unified Bottom Control Dock */}
         <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center max-w-[96%]">
           <button
             type="button"
@@ -1053,7 +1142,7 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
         </div>
       </div>
 
-      {/* Selected Sensor Inspection Card on Mobile (< sm), cleanly placed below canvas */}
+      {/* Selected Sensor Inspection Card on Mobile (< sm) */}
       {inspectedNode && (
         <div
           data-testid="sensor-3d-popover-mobile"
@@ -1065,3 +1154,5 @@ export function Bridge3DViewer({ snapshot, heightClass = 'h-[430px]' }: Bridge3D
     </div>
   );
 }
+
+export const Bridge3DViewer = React.memo(Bridge3DViewerInner);

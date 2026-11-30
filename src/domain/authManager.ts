@@ -24,9 +24,14 @@ export class OperatorAuthManager {
   private lockedUntilMs: number | null = null;
   private sessions = new Map<string, SessionRecord>();
 
-  constructor(envPin?: string | null) {
+  constructor(envPin?: string | null, fallbackDemoPin?: string | null) {
     const trimmed = envPin?.trim() ?? '';
     this.envPin = /^\d{6}$/.test(trimmed) ? trimmed : null;
+    if (this.envPin === null && fallbackDemoPin && /^\d{6}$/.test(fallbackDemoPin.trim())) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hashHex = crypto.scryptSync(fallbackDemoPin.trim(), salt, 32).toString('hex');
+      this.claimedHash = { salt, hashHex };
+    }
   }
 
   public isPinConfigured(): boolean {

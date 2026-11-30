@@ -23,7 +23,7 @@ const RUNTIME_SENSOR_API_KEY = ENV_SENSOR_API_KEY || crypto.randomBytes(18).toSt
 const SENSOR_KEY_SOURCE = ENV_SENSOR_API_KEY ? 'env' : 'ephemeral-runtime';
 
 const engine = new BridgeMonitoringEngine();
-const authManager = new OperatorAuthManager(process.env.OPERATOR_PIN);
+const authManager = new OperatorAuthManager(process.env.OPERATOR_PIN, '123456');
 
 function constantTimeMatch(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, 'utf8');

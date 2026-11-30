@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   AlertTriangle,
   Download,
@@ -17,15 +17,24 @@ import {
   useBridgeRealtime,
 } from './services/api';
 import { Bridge3DViewer } from './components/Bridge3DViewer';
-import { EmergencyModal } from './components/EmergencyModal';
-import { OperatorAuthModal } from './components/OperatorAuthModal';
-import { OperatorWorkspace, type OperatorTab } from './components/OperatorWorkspace';
+import type { OperatorTab } from './components/OperatorWorkspace';
 import {
   BRIDGE_STATUS_META,
   NodeStatusIndicator,
   formatIndonesianTime,
 } from './components/StatusVisuals';
 import { PublicSummaryChart } from './components/TelemetryCharts';
+
+// Code-split operator modules & Firebase SDK so initial public view stays fast and lightweight
+const OperatorWorkspace = lazy(() =>
+  import('./components/OperatorWorkspace').then((m) => ({ default: m.OperatorWorkspace }))
+);
+const OperatorAuthModal = lazy(() =>
+  import('./components/OperatorAuthModal').then((m) => ({ default: m.OperatorAuthModal }))
+);
+const EmergencyModal = lazy(() =>
+  import('./components/EmergencyModal').then((m) => ({ default: m.EmergencyModal }))
+);
 
 export default function App() {
   const { snapshot, connected, error, setSnapshot } = useBridgeRealtime();
@@ -36,14 +45,6 @@ export default function App() {
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [emergencyModalMode, setEmergencyModalMode] = useState<'activate' | 'revoke' | null>(null);
-
-  const handleOpenOperator = () => {
-    if (operatorInitials) {
-      setViewMode('operator');
-    } else {
-      setAuthModalOpen(true);
-    }
-  };
 
   const handleLogout = async () => {
     await logoutOperator().catch(() => {});
@@ -122,15 +123,6 @@ export default function App() {
             >
               Grafik
             </a>
-            <button
-              type="button"
-              onClick={handleOpenOperator}
-              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-                viewMode === 'operator' ? 'text-slate-900 border-b-2 border-slate-900' : ''
-              }`}
-            >
-              Panel Operator
-            </button>
           </nav>
 
           {/* Zone 3: Single primary action */}
@@ -221,26 +213,19 @@ export default function App() {
 
       {/* Main Content */}
       <main id="ringkasan" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {/* Mobile Quick View Switch (when logged in as operator) */}
-        {operatorInitials && (
-          <div className="flex md:hidden items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
-            <button
-              type="button"
-              onClick={() => setViewMode('public')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md ${
-                viewMode === 'public' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              Halaman Publik
-            </button>
+        {/* Contextual Return Bar when authenticated operator previews public view */}
+        {operatorInitials && viewMode === 'public' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-700">
+            <span>
+              Sedang melihat pratinjau publik sebagai operator{' '}
+              <strong className="font-mono text-slate-900">{operatorInitials}</strong>.
+            </span>
             <button
               type="button"
               onClick={() => setViewMode('operator')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md ${
-                viewMode === 'operator' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-              }`}
+              className="font-semibold text-slate-900 underline underline-offset-2 hover:text-sky-700"
             >
-              Panel Operator
+              Kembali ke Kendali Operator
             </button>
           </div>
         )}
@@ -275,18 +260,26 @@ export default function App() {
               </div>
             )}
 
-            {/* Operator Mode Workspace */}
+            {/* Operator Mode Workspace (Lazy-loaded on authentication) */}
             {viewMode === 'operator' && operatorInitials ? (
               <div className="space-y-6">
-                <OperatorWorkspace
-                  snapshot={snapshot}
-                  operatorInitials={operatorInitials}
-                  activeTab={operatorTab}
-                  onTabChange={setOperatorTab}
-                  onSnapshotUpdate={setSnapshot}
-                  onOpenEmergencyModal={setEmergencyModalMode}
-                  onSessionExpired={handleSessionExpired}
-                />
+                <Suspense
+                  fallback={
+                    <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+                      Memuat kendali teknis operator...
+                    </div>
+                  }
+                >
+                  <OperatorWorkspace
+                    snapshot={snapshot}
+                    operatorInitials={operatorInitials}
+                    activeTab={operatorTab}
+                    onTabChange={setOperatorTab}
+                    onSnapshotUpdate={setSnapshot}
+                    onOpenEmergencyModal={setEmergencyModalMode}
+                    onSessionExpired={handleSessionExpired}
+                  />
+                </Suspense>
 
                 {/* 3D Model Always Accessible on Monitor & Simulation Tabs */}
                 {(operatorTab === 'monitor' || operatorTab === 'simulation') && (
@@ -488,23 +481,31 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Modals */}
-      <OperatorAuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={({ initials }) => {
-          setOperatorInitials(initials);
-          setViewMode('operator');
-        }}
-      />
+      {/* Modals (Lazy-loaded only when opened) */}
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <OperatorAuthModal
+            open={authModalOpen}
+            onClose={() => setAuthModalOpen(false)}
+            onAuthenticated={({ initials }) => {
+              setOperatorInitials(initials);
+              setViewMode('operator');
+            }}
+          />
+        </Suspense>
+      )}
 
-      <EmergencyModal
-        mode={emergencyModalMode}
-        operatorInitials={operatorInitials || 'OP'}
-        onClose={() => setEmergencyModalMode(null)}
-        onConfirmActivate={handleConfirmEmergencyActivate}
-        onConfirmRevoke={handleConfirmEmergencyRevoke}
-      />
+      {emergencyModalMode && (
+        <Suspense fallback={null}>
+          <EmergencyModal
+            mode={emergencyModalMode}
+            operatorInitials={operatorInitials || 'OP'}
+            onClose={() => setEmergencyModalMode(null)}
+            onConfirmActivate={handleConfirmEmergencyActivate}
+            onConfirmRevoke={handleConfirmEmergencyRevoke}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

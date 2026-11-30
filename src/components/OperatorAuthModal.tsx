@@ -241,9 +241,7 @@ export function OperatorAuthModal({
               </p>
             )}
 
-            <p className="text-[11px] text-slate-500">
-              PIN diverifikasi di server · Salah 5 kali terkunci 5 menit · Sesi berakhir otomatis setelah 30 menit tidak aktif.
-            </p>
+            
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
