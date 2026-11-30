@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import apiHandler from './api';
+import apiHandler from '../netlify/functions/api';
 
 test('Netlify Serverless Function handles /api/bridge/state, server-side PIN 123456 login, protected routes, ESP32 ingest, and PRD download', async () => {
   // 1. Public state returns serverless mode
