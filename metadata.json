@@ -1,0 +1,6 @@
+{
+  "name": "Smart Bridge Monitoring",
+  "description": "Aplikasi web pemantauan kesehatan struktur Jembatan Sungai Brantas (Segmen PCI Girder 40 m) secara realtime berbasis 3 node sensor ESP32, visualisasi 3D, spektrum FFT, dan kendali tanggap darurat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

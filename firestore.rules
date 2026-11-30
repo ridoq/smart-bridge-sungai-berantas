@@ -1,0 +1,292 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'arhteeee@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidBridgeStatus(data) {
+      return data.keys().hasAll([
+        'bridgeName',
+        'status',
+        'effectiveSource',
+        'emergencyActive',
+        'emergencyReason',
+        'emergencyBy',
+        'simulationActive',
+        'simulationPreset',
+        'offlineNodesCount',
+        'maxDeflectionMm',
+        'maxVibrationG',
+        'minNaturalFreqHz',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'bridgeName',
+        'status',
+        'effectiveSource',
+        'emergencyActive',
+        'emergencyReason',
+        'emergencyBy',
+        'simulationActive',
+        'simulationPreset',
+        'offlineNodesCount',
+        'maxDeflectionMm',
+        'maxVibrationG',
+        'minNaturalFreqHz',
+        'updatedAt'
+      ])
+      && data.bridgeName is string && data.bridgeName.size() >= 3 && data.bridgeName.size() <= 120
+      && data.status in ['AMAN', 'WASPADA', 'BAHAYA', 'DITUTUP', 'SENSOR OFFLINE']
+      && data.effectiveSource in ['sensor', 'simulation']
+      && data.emergencyActive is bool
+      && data.emergencyReason is string && data.emergencyReason.size() <= 300
+      && data.emergencyBy is string && data.emergencyBy.size() <= 12
+      && data.simulationActive is bool
+      && data.simulationPreset is string && data.simulationPreset.size() <= 32
+      && data.offlineNodesCount is number && data.offlineNodesCount >= 0 && data.offlineNodesCount <= 3
+      && data.maxDeflectionMm is number && data.maxDeflectionMm >= 0 && data.maxDeflectionMm <= 500
+      && data.maxVibrationG is number && data.maxVibrationG >= 0 && data.maxVibrationG <= 20
+      && data.minNaturalFreqHz is number && data.minNaturalFreqHz >= 0 && data.minNaturalFreqHz <= 100
+      && data.updatedAt == request.time;
+    }
+
+    function isValidLatestReading(data) {
+      return data.keys().hasAll([
+        'deviceId',
+        'positionLabel',
+        'deflectionMm',
+        'vibrationG',
+        'naturalFreqHz',
+        'nodeStatus',
+        'source',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'deviceId',
+        'positionLabel',
+        'deflectionMm',
+        'vibrationG',
+        'naturalFreqHz',
+        'nodeStatus',
+        'source',
+        'updatedAt'
+      ])
+      && data.deviceId is string && data.deviceId.size() <= 16 && data.deviceId.matches('^ESP32-0[1-3]$')
+      && data.positionLabel is string && data.positionLabel.size() >= 1 && data.positionLabel.size() <= 40
+      && data.deflectionMm is number && data.deflectionMm >= 0 && data.deflectionMm <= 500
+      && data.vibrationG is number && data.vibrationG >= 0 && data.vibrationG <= 20
+      && data.naturalFreqHz is number && data.naturalFreqHz >= 0 && data.naturalFreqHz <= 100
+      && data.nodeStatus in ['AMAN', 'WASPADA', 'BAHAYA', 'OFFLINE']
+      && data.source in ['sensor', 'simulation']
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSensorHistory(data) {
+      return data.keys().hasAll([
+        'deviceId',
+        'deflectionMm',
+        'vibrationG',
+        'naturalFreqHz',
+        'source',
+        'evaluatedStatus',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'deviceId',
+        'deflectionMm',
+        'vibrationG',
+        'naturalFreqHz',
+        'source',
+        'evaluatedStatus',
+        'createdAt'
+      ])
+      && data.deviceId is string && data.deviceId.size() <= 16 && data.deviceId.matches('^ESP32-0[1-3]$')
+      && data.deflectionMm is number && data.deflectionMm >= 0 && data.deflectionMm <= 500
+      && data.vibrationG is number && data.vibrationG >= 0 && data.vibrationG <= 20
+      && data.naturalFreqHz is number && data.naturalFreqHz >= 0 && data.naturalFreqHz <= 100
+      && data.source in ['sensor', 'simulation']
+      && data.evaluatedStatus in ['AMAN', 'WASPADA', 'BAHAYA']
+      && data.createdAt == request.time;
+    }
+
+    function isValidThresholdConfig(data) {
+      return data.keys().hasAll([
+        'deflectionWarnMm',
+        'deflectionDangerMm',
+        'vibrationWarnG',
+        'vibrationDangerG',
+        'baselineFreqHz',
+        'freqDropWarnPct',
+        'freqDropDangerPct',
+        'updatedBy',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'deflectionWarnMm',
+        'deflectionDangerMm',
+        'vibrationWarnG',
+        'vibrationDangerG',
+        'baselineFreqHz',
+        'freqDropWarnPct',
+        'freqDropDangerPct',
+        'updatedBy',
+        'updatedAt'
+      ])
+      && data.deflectionWarnMm is number && data.deflectionWarnMm > 0 && data.deflectionWarnMm < data.deflectionDangerMm && data.deflectionDangerMm <= 500
+      && data.vibrationWarnG is number && data.vibrationWarnG > 0 && data.vibrationWarnG < data.vibrationDangerG && data.vibrationDangerG <= 20
+      && data.baselineFreqHz is number && data.baselineFreqHz >= 0.5 && data.baselineFreqHz <= 50
+      && data.freqDropWarnPct is number && data.freqDropWarnPct > 0 && data.freqDropWarnPct < data.freqDropDangerPct && data.freqDropDangerPct <= 80
+      && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 12
+      && data.updatedAt == request.time;
+    }
+
+    function isValidIncidentLog(data) {
+      return data.keys().hasAll(['severity', 'deviceId', 'message', 'source', 'createdAt'])
+      && data.keys().hasOnly(['severity', 'deviceId', 'message', 'source', 'createdAt'])
+      && data.severity in ['WASPADA', 'BAHAYA', 'OFFLINE']
+      && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 32
+      && data.message is string && data.message.size() >= 3 && data.message.size() <= 300
+      && data.source in ['sensor', 'simulation']
+      && data.createdAt == request.time;
+    }
+
+    function isValidOperatorLog(data) {
+      return data.keys().hasAll(['operatorInitials', 'action', 'detail', 'createdAt'])
+      && data.keys().hasOnly(['operatorInitials', 'action', 'detail', 'createdAt'])
+      && data.operatorInitials is string && data.operatorInitials.size() >= 1 && data.operatorInitials.size() <= 12
+      && data.action in [
+        'EMERGENCY_ACTIVATED',
+        'EMERGENCY_REVOKED',
+        'SIMULATION_STARTED',
+        'SIMULATION_STOPPED',
+        'THRESHOLDS_UPDATED',
+        'OPERATOR_LOGIN'
+      ]
+      && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300
+      && data.createdAt == request.time;
+    }
+
+    match /bridge_status/{statusId} {
+      allow get: if isValidId(statusId) && statusId == 'current';
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(statusId) && statusId == 'current' && isValidBridgeStatus(incoming());
+      allow update: if isValidBridgeStatus(incoming()) && isAdmin() && isValidId(statusId) && statusId == 'current' && (
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'bridgeName',
+          'status',
+          'effectiveSource',
+          'emergencyActive',
+          'emergencyReason',
+          'emergencyBy',
+          'simulationActive',
+          'simulationPreset',
+          'offlineNodesCount',
+          'maxDeflectionMm',
+          'maxVibrationG',
+          'minNaturalFreqHz',
+          'updatedAt'
+        ])
+      );
+      allow delete: if false;
+    }
+
+    match /latest_readings/{deviceId} {
+      allow get: if isValidId(deviceId) && deviceId.matches('^ESP32-0[1-3]$');
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(deviceId) && deviceId == incoming().deviceId && isValidLatestReading(incoming());
+      allow update: if isValidLatestReading(incoming()) && isAdmin() && isValidId(deviceId) && deviceId == incoming().deviceId && incoming().deviceId == existing().deviceId && (
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'positionLabel',
+          'deflectionMm',
+          'vibrationG',
+          'naturalFreqHz',
+          'nodeStatus',
+          'source',
+          'updatedAt'
+        ])
+      );
+      allow delete: if false;
+    }
+
+    match /sensor_history/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(recordId) && isValidSensorHistory(incoming());
+      allow update, delete: if false;
+    }
+
+    match /thresholds/{configId} {
+      allow get: if isValidId(configId) && configId == 'default';
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(configId) && configId == 'default' && isValidThresholdConfig(incoming());
+      allow update: if isValidThresholdConfig(incoming()) && isAdmin() && isValidId(configId) && configId == 'default' && (
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'deflectionWarnMm',
+          'deflectionDangerMm',
+          'vibrationWarnG',
+          'vibrationDangerG',
+          'baselineFreqHz',
+          'freqDropWarnPct',
+          'freqDropDangerPct',
+          'updatedBy',
+          'updatedAt'
+        ])
+      );
+      allow delete: if false;
+    }
+
+    match /incident_logs/{incidentId} {
+      allow get: if isAdmin() && isValidId(incidentId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(incidentId) && isValidIncidentLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /operator_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && isValidOperatorLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isBootstrappedAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+  }
+}
